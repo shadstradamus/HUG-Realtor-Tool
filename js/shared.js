@@ -116,10 +116,12 @@ const Shared = (function () {
       data: fullCopy(p)
     };
   }
-  /* The whole property, so it follows the realtor to their other devices (uploaded photos stay on this one). */
+  /* The whole property, so it follows the realtor to their other devices. */
   function fullCopy(p) {
     const c = JSON.parse(JSON.stringify(p));
-    if (c.form && Array.isArray(c.form.photos)) c.form.photos = c.form.photos.filter(x => x && x.kind === "url");
+    // uploaded photos travel too, unless they'd make the listing too big to send
+    if (c.form && Array.isArray(c.form.photos) && JSON.stringify(c.form.photos).length > 4000000)
+      c.form.photos = c.form.photos.filter(x => x && x.kind === "url");
     return c;
   }
   const sigOf = b => JSON.stringify([b.agent, b.agency, b.realtor_id, b.address, b.zone, b.status, b.appraisal, b.asking,
@@ -181,7 +183,13 @@ const Shared = (function () {
   async function fetchAll() {
     if (!ON) return;
     try {
-      list = (await api("listings?select=*&order=updated_at.desc&limit=2000")) || [];
+      const cols = "id,owner,local_id,agent,agency,realtor_id,address,zone,status,appraisal,asking,sold_for,sqft,rooms,features,photos,updated_at";
+      list = (await api("listings?select=" + cols + "&order=updated_at.desc&limit=2000")) || [];
+      if (me()) {   // full copies only for this realtor's own listings
+        const full = (await api("listings?select=local_id,data&owner=eq." + me())) || [];
+        const byId = {}; full.forEach(x => { byId[x.local_id] = x.data; });
+        list.forEach(l => { if (l.owner === me()) l.data = byId[l.local_id] || null; });
+      }
       roster = (await api("realtors?select=*&order=name.asc&limit=1000")) || [];
       agencies = (await api("agencies?select=*&order=name.asc")) || [];
       if (me()) bans = (await api("banned?select=*&order=banned_at.desc")) || [];
@@ -195,13 +203,41 @@ const Shared = (function () {
     paintStatus();
   }
 
+  /* Turn the MLS feature lines back into the appraisal's settings. */
+  function modsFromFeatures(features, rooms) {
+    const mods = rooms ? { rooms: +rooms } : {};
+    const all = (typeof S !== "undefined" && S.rules && S.rules.mods) || [];
+    (features || []).forEach(text => {
+      const t = String(text || "");
+      let matched = false;
+      for (const m of all) {
+        if (m.id === "rooms") continue;
+        if (m.kind === "count" || m.kind === "tiered") {
+          const x = /^(\d+) (.+)$/.exec(t);
+          if (x && x[2] === lcPhrase(m.label)) { mods[m.id] = +x[1]; matched = true; break; }
+        } else if (m.kind === "choice") {
+          if (t.indexOf(m.label + ": ") === 0) { mods[m.id] = t.slice(m.label.length + 2); matched = true; break; }
+        } else if (m.kind === "free") {
+          const x = /^(.*?)(?: \u00d7(\d+))?$/.exec(t);
+          if (x && x[1] === m.label) { mods[m.id] = { note: "", count: +(x[2] || 1) }; matched = true; break; }
+        } else if (t === m.label) { mods[m.id] = true; matched = true; break; }
+      }
+      // a custom feature: its text was the note the realtor typed
+      if (!matched) {
+        const free = all.find(m => m.kind === "free" && !mods[m.id]);
+        const x = /^(.*?)(?: \u00d7(\d+))?$/.exec(t);
+        if (free && x) mods[free.id] = { note: x[1], count: +(x[2] || 1) };
+      }
+    });
+    return mods;
+  }
   /* Rebuild a listing from what the MLS shows, for ones shared before full copies were kept. */
   function fromSummary(l) {
     const when = Date.parse(l.updated_at) || Date.now();
     return {
       id: l.local_id, address: l.address || "", zone: l.zone || null,
       form: { address: l.address || "", zone: l.zone || null, sqft: l.sqft || "",
-        mods: l.rooms ? { rooms: l.rooms } : {}, photos: (l.photos || []).map(u => ({ kind: "url", url: u })) },
+        mods: modsFromFeatures(l.features, l.rooms), photos: (l.photos || []).map(u => ({ kind: "url", url: u })) },
       appraisal: l.appraisal || 0, list: l.asking || 0, soldFor: l.sold_for || null,
       status: l.status || "Draft", clientId: null, notes: "", created: when, updated: when
     };
@@ -222,10 +258,7 @@ const Shared = (function () {
         if (pushed.sigs[l.local_id]) return;           // removed here, not sent yet
         S.properties.push(l.data);
       } else if (when > (+S.properties[i].updated || 0) + 1000) {
-        const keep = ((S.properties[i].form || {}).photos || []).filter(x => x && x.kind !== "url");
-        const next = l.data;
-        if (keep.length && next.form) next.form.photos = (next.form.photos || []).concat(keep);
-        S.properties[i] = next;
+        S.properties[i] = l.data;
       } else return;
       pushed.sigs[l.local_id] = sigOf(payload(S.properties[i < 0 ? S.properties.length - 1 : i]));
       changed = true;

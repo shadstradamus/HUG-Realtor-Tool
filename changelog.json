@@ -1,20 +1,62 @@
 [
-  { "date": "2026-11-29", "items": [
-    { "text": "Sign in as your realtor on your phone or any other device with your realtor name and a PIN. Set your PIN under My listings." },
-    { "text": "Your listings follow you between devices. Add, edit or remove a listing on one and it shows on the others." },
-    { "text": "Directors can set or reset any realtor's PIN from the realtor directory.", "for": "director" },
-    { "text": "Added this What's new list." }
-  ]},
-  { "date": "2026-11-24", "items": [
-    { "text": "Undo a single unpublished change, and the list only shows changes that aren't published yet.", "for": "director" },
-    { "text": "Multipliers explained in plain language, with a live preview of what each one does to a price.", "for": "director" },
-    { "text": "Make a realtor a director from the directory, with no key needed.", "for": "director" },
-    { "text": "Remove or ban realtors from the MLS.", "for": "director" },
-    { "text": "Estates can be marked not for sale." },
-    { "text": "Agencies come from a set list. Pick yours from the drop-down." },
-    { "text": "Every realtor gets a realtor ID from their name, and there's a realtor directory under All agencies." },
-    { "text": "Listings are shared across agencies on the San Andreas MLS." },
-    { "text": "Square footage sets a home's size." },
-    { "text": "The HUG site launched: the agency MLS and the Regional Director console." }
-  ]}
+  {
+    "date": "2026-11-29",
+    "items": [
+      {
+        "text": "Sign in as your realtor on your phone or any other device with your realtor name and a PIN. Set your PIN under My listings."
+      },
+      {
+        "text": "Your listings follow you between devices. Add, edit or remove a listing on one and it shows on the others."
+      },
+      {
+        "text": "Everything on a listing comes with you when you sign in on another device: features, notes and uploaded photos. Older listings come over with all their features."
+      },
+      {
+        "text": "Directors can set or reset any realtor's PIN from the realtor directory.",
+        "for": "director"
+      },
+      {
+        "text": "Added this What's new list."
+      }
+    ]
+  },
+  {
+    "date": "2026-11-24",
+    "items": [
+      {
+        "text": "Undo a single unpublished change, and the list only shows changes that aren't published yet.",
+        "for": "director"
+      },
+      {
+        "text": "Multipliers explained in plain language, with a live preview of what each one does to a price.",
+        "for": "director"
+      },
+      {
+        "text": "Make a realtor a director from the directory, with no key needed.",
+        "for": "director"
+      },
+      {
+        "text": "Remove or ban realtors from the MLS.",
+        "for": "director"
+      },
+      {
+        "text": "Estates can be marked not for sale."
+      },
+      {
+        "text": "Agencies come from a set list. Pick yours from the drop-down."
+      },
+      {
+        "text": "Every realtor gets a realtor ID from their name, and there's a realtor directory under All agencies."
+      },
+      {
+        "text": "Listings are shared across agencies on the San Andreas MLS."
+      },
+      {
+        "text": "Square footage sets a home's size."
+      },
+      {
+        "text": "The HUG site launched: the agency MLS and the Regional Director console."
+      }
+    ]
+  }
 ]
