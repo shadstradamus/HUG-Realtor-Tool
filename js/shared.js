@@ -495,8 +495,27 @@ const Shared = (function () {
     $$("#pfTable [data-take-down]").forEach(b => b.onclick = () => takeDown(b.dataset.takeDown));
     bindDirectory();
   }
+  function directorPin(owner) {
+    const r = roster.find(x => x.owner === owner); if (!r) return;
+    openModal("Set PIN for " + r.name,
+      '<p class="note" style="margin-bottom:10px">' + esc(r.name) + ' signs in on any device with their realtor name and this PIN. ' +
+      'Any old PIN stops working and a lockout is cleared. Tell them the PIN in person.</p>' +
+      '<div class="fields"><label><span class="lab">New PIN (4 to 8 digits)</span>' +
+      '<input id="dpin" inputmode="numeric" maxlength="8" autocomplete="off"></label></div>',
+      [{ label: "Cancel", run: closeModal },
+       { label: "Save PIN", kind: "primary", run: async m => {
+          const pin = $("#dpin", m).value.trim();
+          if (!/^[0-9]{4,8}$/.test(pin)) { toast("Use 4 to 8 digits."); return; }
+          try {
+            const out = await rpc("director_set_pin", { target: owner, pin });
+            if (!out || out.error) { toast((out && out.error) || "Not saved."); return; }
+            closeModal(); toast("PIN set for " + r.name + ".");
+          } catch (e) { toast(e.message); }
+        } }]);
+  }
   function bindDirectory() {
     $$("#pfTable [data-rm-realtor]").forEach(b => b.onclick = () => removeRealtor(b.dataset.rmRealtor));
+    $$("#pfTable [data-setpin]").forEach(b => b.onclick = () => directorPin(b.dataset.setpin));
     $$("#pfTable [data-ban-realtor]").forEach(b => b.onclick = () => banRealtor(b.dataset.banRealtor));
     $$("#pfTable [data-unban]").forEach(b => b.onclick = () => liftBan(b.dataset.unban));
     $$("#pfTable [data-director]").forEach(b => b.onclick = () => setDirector(b.dataset.director, true));
@@ -698,6 +717,7 @@ const Shared = (function () {
           '<span class="row" style="gap:6px;flex-wrap:nowrap">' +
           (isDir ? '<button class="btn sm" data-undirector="' + esc(r.owner) + '">Remove director</button>'
                  : '<button class="btn sm" data-director="' + esc(r.owner) + '">Make director</button>') +
+          '<button class="btn sm" data-setpin="' + esc(r.owner) + '">Set PIN</button>' +
           '<button class="btn sm" data-rm-realtor="' + esc(r.owner) + '">Remove</button>' +
           '<button class="btn sm danger" data-ban-realtor="' + esc(r.owner) + '">Ban</button></span>') + '</td>' : '') + '</tr>';
     }).join("");
