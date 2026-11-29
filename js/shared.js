@@ -508,6 +508,10 @@ const Shared = (function () {
           if (!/^[0-9]{4,8}$/.test(pin)) { toast("Use 4 to 8 digits."); return; }
           try {
             const out = await rpc("director_set_pin", { target: owner, pin });
+            if (out && /only a director/i.test(out.error || "")) {
+              toast("This device opened the console with the key, so the MLS doesn’t know it’s you. Sign in as your realtor on the Agency MLS first, then try again.");
+              return;
+            }
             if (!out || out.error) { toast((out && out.error) || "Not saved."); return; }
             closeModal(); toast("PIN set for " + r.name + ".");
           } catch (e) { toast(e.message); }
