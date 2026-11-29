@@ -3440,3 +3440,23 @@ if (typeof packApplied !== "undefined" && packApplied)
   toast("House rules updated: " + packApplied + ".");
 if (!Store.ok) toast("This browser is not saving data. Private browsing can cause this.");
 if (MODE === "agency") loadPublishedRules();
+
+/* ---------- What's new ---------- */
+(function () {
+  const link = $("#whatsNew"); if (!link) return;
+  const nice = d => new Date(d + "T12:00:00").toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
+  link.onclick = async e => {
+    e.preventDefault();
+    let log = [];
+    try { log = await (await fetch("changelog.json?t=" + Date.now(), { cache: "no-store" })).json(); }
+    catch (err) { toast("Couldn’t load the change log."); return; }
+    const html = log.map(day => {
+      const items = (day.items || []).filter(i => !i.for || i.for === MODE);
+      if (!items.length) return "";
+      return '<h3 style="margin:14px 0 6px;font-size:15px">' + esc(nice(day.date)) + '</h3><ul style="margin:0;padding-left:20px">' +
+        items.map(i => '<li style="margin:4px 0">' + esc(i.text) + (i.for === "director" ? ' <span class="chip sold">Director</span>' : '') + '</li>').join("") + '</ul>';
+    }).join("");
+    openModal("What’s new", '<div style="max-height:60vh;overflow:auto">' + (html || '<p class="note">Nothing yet.</p>') + '</div>',
+      [{ label: "Close", kind: "primary", run: closeModal }]);
+  };
+})();
