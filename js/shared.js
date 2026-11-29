@@ -15,13 +15,15 @@ const Shared = (function () {
   const CFG = window.HUG_SHARED || {};
   const ON = !!(CFG.url && CFG.key);
   const BASE = ON ? String(CFG.url).replace(/\/+$/, "") : "";
-  const K = { profile: "hug.profile", auth: "hug.auth", pushed: "hug.pushed" };
+  const K = { profile: "hug.profile", auth: "hug.auth", pushed: "hug.pushed", as: "hug.as" };
   const read = k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } };
   const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
   let profile = read(K.profile);
   let auth = read(K.auth);
   let pushed = read(K.pushed) || { owner: null, sigs: {} };
+  let acting = read(K.as);   // { device, owner } when this device signed in as a realtor made elsewhere
+  let hasPin = null;
   let list = [];
   let roster = [];
   let agencies = [];
@@ -53,7 +55,8 @@ const Shared = (function () {
     auth = stamp(await r.json()); write(K.auth, auth);
     return auth;
   }
-  const me = () => (auth && auth.user && auth.user.id) || null;
+  const device = () => (auth && auth.user && auth.user.id) || null;
+  const me = () => (acting && acting.owner && acting.device === device()) ? acting.owner : device();
 
   async function api(path, opts) {
     const a = await session();
@@ -109,11 +112,18 @@ const Shared = (function () {
       appraisal: Math.round(+p.appraisal || 0), asking: Math.round(+p.list || 0),
       sold_for: p.soldFor ? Math.round(+p.soldFor) : null,
       sqft: sqftOf(f) || null, rooms: +mods.rooms || null,
-      features, photos, updated_at: new Date(p.updated || Date.now()).toISOString()
+      features, photos, updated_at: new Date(p.updated || Date.now()).toISOString(),
+      data: fullCopy(p)
     };
   }
+  /* The whole property, so it follows the realtor to their other devices (uploaded photos stay on this one). */
+  function fullCopy(p) {
+    const c = JSON.parse(JSON.stringify(p));
+    if (c.form && Array.isArray(c.form.photos)) c.form.photos = c.form.photos.filter(x => x && x.kind === "url");
+    return c;
+  }
   const sigOf = b => JSON.stringify([b.agent, b.agency, b.realtor_id, b.address, b.zone, b.status, b.appraisal, b.asking,
-    b.sold_for, b.sqft, b.rooms, b.features, b.photos]);
+    b.sold_for, b.sqft, b.rooms, b.features, b.photos, b.data]);
 
   /* Send what changed since last time, and take down what was removed. */
   async function sync() {
@@ -178,10 +188,111 @@ const Shared = (function () {
       if (MODE === "director" && me()) directors = ((await api("directors?select=user_id")) || []).map(d => d.user_id);
       paintAgencies();
       loaded = true; problem = "";
+      pullMine();
     } catch (e) { problem = e.message || String(e); }
     if (showing === "all") renderPortfolio();
     if (S.ui.mode === "listings" && $("#view-map").classList.contains("on")) drawPins();
     paintStatus();
+  }
+
+  /* Bring in this realtor's listings saved on their other devices. */
+  function pullMine() {
+    if (!me() || typeof S === "undefined" || !Array.isArray(S.properties)) return;
+    if (pushed.owner !== me()) return;
+    const mine = list.filter(l => l.owner === me());
+    const onServer = {};
+    let changed = false;
+    mine.forEach(l => {
+      onServer[l.local_id] = true;
+      if (!l.data || !l.data.id) return;
+      const i = S.properties.findIndex(p => String(p.id) === l.local_id);
+      const when = Date.parse(l.updated_at) || 0;
+      if (i < 0) {
+        if (pushed.sigs[l.local_id]) return;           // removed here, not sent yet
+        S.properties.push(l.data);
+      } else if (when > (+S.properties[i].updated || 0) + 1000) {
+        const keep = ((S.properties[i].form || {}).photos || []).filter(x => x && x.kind !== "url");
+        const next = l.data;
+        if (keep.length && next.form) next.form.photos = (next.form.photos || []).concat(keep);
+        S.properties[i] = next;
+      } else return;
+      pushed.sigs[l.local_id] = sigOf(payload(S.properties[i < 0 ? S.properties.length - 1 : i]));
+      changed = true;
+    });
+    // removed on another device (only when some of theirs are still up, so a director removal still re-sends)
+    if (mine.length) {
+      const before = S.properties.length;
+      S.properties = S.properties.filter(p => !(pushed.sigs[p.id] && !onServer[String(p.id)]));
+      if (S.properties.length !== before) {
+        Object.keys(pushed.sigs).forEach(id => { if (!onServer[id]) delete pushed.sigs[id]; });
+        changed = true;
+      }
+    }
+    if (changed) {
+      write(K.pushed, pushed);
+      if (typeof save === "function") save();
+      if (typeof renderPortfolio === "function") renderPortfolio();
+    }
+  }
+
+  /* ---------- signing in as a realtor on another device ---------- */
+  async function rpc(fn, args) {
+    return api("rpc/" + fn, { method: "POST", body: JSON.stringify(args || {}) });
+  }
+  async function checkPin() {
+    if (!ON || !profile || !profile.name) return;
+    try { await session(); hasPin = !!(await rpc("realtor_has_pin")); } catch (e) { hasPin = null; }
+    paintWho();
+  }
+  function askPin() {
+    openModal(hasPin ? "Change your PIN" : "Set a PIN",
+      '<p class="note" style="margin-bottom:10px">With a PIN you can sign in as <strong>' + esc(profile.name) + '</strong> ' +
+      'on your phone or any other device and keep the same realtor ID, listings and access.</p>' +
+      '<div class="fields"><label><span class="lab">PIN (4 to 8 digits)</span>' +
+      '<input id="pin1" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>' +
+      '<label><span class="lab">Type it again</span>' +
+      '<input id="pin2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label></div>',
+      [{ label: "Cancel", run: closeModal },
+       { label: "Save PIN", kind: "primary", run: async m => {
+          const a = $("#pin1", m).value.trim(), b = $("#pin2", m).value.trim();
+          if (!/^[0-9]{4,8}$/.test(a)) { toast("Use 4 to 8 digits."); return; }
+          if (a !== b) { toast("The two PINs don’t match."); return; }
+          try {
+            await session();
+            if (pushed.registered !== myRid() + "|" + profile.agency) { await register(); }
+            await rpc("set_realtor_pin", { pin: a });
+            hasPin = true; closeModal(); paintWho();
+            toast("PIN saved. On another device, choose Sign in and use " + profile.name + " with this PIN.");
+          } catch (e) { toast(e.message); }
+        } }]);
+  }
+  function askSignIn() {
+    openModal("Sign in as your realtor",
+      '<p class="note" style="margin-bottom:10px">Already a realtor on another device? Use the same realtor name and the PIN you set there.</p>' +
+      '<div class="fields"><label><span class="lab">Realtor name</span>' +
+      '<input id="si_name" maxlength="60" placeholder="Ricky Realtor" autocomplete="username"></label>' +
+      '<label><span class="lab">PIN</span><input id="si_pin" type="password" inputmode="numeric" maxlength="8" autocomplete="current-password"></label></div>' +
+      '<p class="note" style="margin:8px 0 0">No PIN yet? On the device you already use, open My listings and choose <strong>Set PIN</strong>.</p>',
+      [{ label: "Cancel", run: closeModal },
+       { label: "Sign in", kind: "primary", run: async m => {
+          const name = $("#si_name", m).value.trim(), pin = $("#si_pin", m).value.trim();
+          if (!name || !pin) { toast("Put in your realtor name and PIN."); return; }
+          try {
+            await session();
+            const r = await rpc("sign_in_realtor", { rid: realtorId(name), pin });
+            if (!r || r.error) { toast((r && r.error) || "Couldn’t sign in."); return; }
+            acting = r.owner === device() ? null : { device: device(), owner: r.owner };
+            write(K.as, acting);
+            profile = { name: r.name, agency: r.agency || "" };
+            write(K.profile, profile);
+            pushed = { owner: me(), sigs: {}, registered: realtorId(r.name) + "|" + profile.agency };
+            write(K.pushed, pushed);
+            hasPin = true;
+            closeModal();
+            toast("Signed in as " + r.name + " · " + r.realtor_id + ".");
+            await fetchAll(); queue();
+          } catch (e) { toast(e.message); }
+        } }]);
   }
 
   /* ---------- agencies (the director keeps the list) ---------- */
@@ -256,7 +367,8 @@ const Shared = (function () {
       '<div class="fields"><label><span class="lab">Realtor name</span>' +
         '<input id="pf_name" maxlength="60" placeholder="Ricky Realtor" value="' + esc(p.name || "") + '"></label>' +
       '<p class="note" style="margin:0">Your realtor ID comes from this name, so use the same name on every device.</p>' +
-      '<label><span class="lab">Agency</span>' + agencySelect(p.agency) + '</label></div>',
+      '<label><span class="lab">Agency</span>' + agencySelect(p.agency) + '</label></div>' +
+      (ON ? '<p class="note" style="margin:12px 0 0">Already a realtor on another device? <a href="#" id="pfSignIn">Sign in with your PIN</a></p>' : ''),
       [{ label: first ? "Later" : "Cancel", run: closeModal },
        { label: "Save", kind: "primary", run: m => {
           const name = $("#pf_name", m).value.trim();
@@ -270,6 +382,7 @@ const Shared = (function () {
                       : "You’re listing as " + name + " · " + rid + ".");
           queue();
         } }]);
+    const si = $("#pfSignIn"); if (si) si.onclick = e => { e.preventDefault(); closeModal(); askSignIn(); };
   }
 
   /* ---------- Listings tab: mine or every agency ---------- */
@@ -290,10 +403,14 @@ const Shared = (function () {
           (profile.agency ? ' · ' + esc(profile.agency) : '')
         : 'No realtor name yet') +
       ' · <a href="#" id="pfWhoEdit">' + (profile && profile.name ? "Change" : "Add your name") + '</a>' +
+      (ON && profile && profile.name ? ' · <a href="#" id="pfPin">' + (hasPin ? "Change PIN" : "Set PIN") + '</a>' : '') +
+      (ON && !(profile && profile.name) ? ' · <a href="#" id="pfSignIn2">Sign in</a>' : '') +
       (problem && ON ? ' <span class="drift" title="' + esc(problem) + '">· shared listings offline</span>' : '') + '</p>' +
       (bannedMe() && MODE !== "director" ? '<div class="warn" style="margin-top:8px"><strong>Your MLS access is suspended.</strong> ' +
         'The Department of Housing and Urban Gentrification has banned this realtor from listing. Your listings are no longer shared.</div>' : '');
     $("#pfWhoEdit").onclick = e => { e.preventDefault(); askName(false); };
+    const pp = $("#pfPin"); if (pp) pp.onclick = e => { e.preventDefault(); askPin(); };
+    const s2 = $("#pfSignIn2"); if (s2) s2.onclick = e => { e.preventDefault(); askSignIn(); };
     $$("#pfScope button").forEach(b => b.onclick = () => {
       showing = b.dataset.scope;
       if (showing === "all") fetchAll();
@@ -629,13 +746,13 @@ const Shared = (function () {
       if (ON) fetchAll().then(ask, ask); else setTimeout(ask, 400);
     }
     if (ON) {
-      fetchAll().then(() => queue());
+      fetchAll().then(() => { queue(); checkPin(); });
       setInterval(() => { if (document.visibilityState === "visible") fetchAll(); }, 60000);
     }
   }
 
   return {
-    on: ON, queue, start, mapItems, askName, realtorId,
+    on: ON, queue, start, mapItems, askName, askSignIn, askPin, realtorId,
     amDirector, latestRules, publishRules, rulesHistory, me: () => me(), profile: () => profile,
     showingAll: () => ON && showing === "all",
     renderAll: renderAllAgencies
