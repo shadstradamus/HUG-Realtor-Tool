@@ -195,6 +195,17 @@ const Shared = (function () {
     paintStatus();
   }
 
+  /* Rebuild a listing from what the MLS shows, for ones shared before full copies were kept. */
+  function fromSummary(l) {
+    const when = Date.parse(l.updated_at) || Date.now();
+    return {
+      id: l.local_id, address: l.address || "", zone: l.zone || null,
+      form: { address: l.address || "", zone: l.zone || null, sqft: l.sqft || "",
+        mods: l.rooms ? { rooms: l.rooms } : {}, photos: (l.photos || []).map(u => ({ kind: "url", url: u })) },
+      appraisal: l.appraisal || 0, list: l.asking || 0, soldFor: l.sold_for || null,
+      status: l.status || "Draft", clientId: null, notes: "", created: when, updated: when
+    };
+  }
   /* Bring in this realtor's listings saved on their other devices. */
   function pullMine() {
     if (!me() || typeof S === "undefined" || !Array.isArray(S.properties)) return;
@@ -204,7 +215,7 @@ const Shared = (function () {
     let changed = false;
     mine.forEach(l => {
       onServer[l.local_id] = true;
-      if (!l.data || !l.data.id) return;
+      if (!l.data || !l.data.id) l.data = fromSummary(l);   // shared before full copies were kept
       const i = S.properties.findIndex(p => String(p.id) === l.local_id);
       const when = Date.parse(l.updated_at) || 0;
       if (i < 0) {
